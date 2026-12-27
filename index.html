@@ -1,0 +1,95 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ENZOA • Minha conta</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:linear-gradient(135deg,#0a0c2a,#2a2470,#4b1f5e) fixed;color:#fff;min-height:100vh}
+main{max-width:560px;margin:auto;padding:20px}section{background:#14142ccc;border-radius:18px;padding:18px;margin:14px 0}
+input,button{font:inherit;border:0;border-radius:12px;padding:11px 14px;margin:4px 0}input{width:100%;background:#2a2850;color:#fff}
+button{background:#fff;color:#14122a;font-weight:600;cursor:pointer}button.sec{background:#35335e;color:#fff}button.red{background:#c8405a;color:#fff}
+.row{display:flex;align-items:center;gap:12px;margin:8px 0}.row>div:nth-child(2){flex:1;min-width:0}small{color:#aaa9c8;display:block}
+.av{width:52px;height:52px;border-radius:50%;background-size:800% 800%;flex:none}.av.big{width:110px;height:110px}
+.grid{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}.grid .av{width:100%;height:auto;aspect-ratio:1;cursor:pointer}#msg{position:sticky;top:8px;text-align:center}
+#msg:not(:empty){background:#fff;color:#14122a;border-radius:12px;padding:10px}
+</style></head><body><main><h1>ENZOA</h1><div id="msg"></div><div id="app"></div></main>
+<script>
+// Se o endereço não carregar sozinho, cole aqui o do seu Worker (https://...workers.dev)
+const SERVIDOR = '';
+const HF = 'https://huggingface.co/EZOAPROJECT/CodeName_EZOA/resolve/main/server.txt';
+let api_url = SERVIDOR, me = JSON.parse(sessionStorage.getItem('enzoa') || 'null');
+const app = document.getElementById('app'), msg = document.getElementById('msg');
+const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(x => x != null)); return e; };
+const say = t => { msg.textContent = t || ''; if (t) setTimeout(() => msg.textContent = '', 4000); };
+const sha = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, '0')).join('');
+const hash = s => { let n = 0; for (const c of s) n = (n * 31 + c.charCodeAt(0)) >>> 0; return n % 64; };
+async function api(path, extra = {}) {
+  try {
+    if (!api_url) api_url = (await (await fetch(HF, { cache: 'no-store' })).text()).trim().replace(/\/+$/, '');
+    if (!api_url.startsWith('https://')) throw 0;
+    return await (await fetch(api_url + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...me, ...extra }) })).json();
+  } catch { api_url = SERVIDOR; return { ok: false, msg: 'Sem conexão com o servidor.' }; }
+}
+function avatar(name, info = {}, big) {
+  const e = h('div', { className: 'av' + (big ? ' big' : '') });
+  const n = info.avatar >= 0 ? info.avatar : hash(name);
+  e.style.backgroundImage = 'url(avatars.png)';
+  e.style.backgroundPosition = `${(n % 8) * 100 / 7}% ${Math.floor(n / 8) * 100 / 7}%`;
+  if (info.fotov) api('/foto', { alvo: name }).then(r => { if (r.foto) Object.assign(e.style, { backgroundImage: `url(${r.foto})`, backgroundSize: 'cover', backgroundPosition: 'center' }); });
+  return e;
+}
+const act = async (path, extra) => { const r = await api(path, extra); say(r.msg || (r.ok ? 'Salvo.' : 'Erro.')); if (r.ok) await home(); return r; };
+const person = (name, info, ...buttons) => h('div', { className: 'row' }, avatar(name, info), h('div', {}, h('b', { textContent: info.exib || name }), h('small', { textContent: '@' + name })), ...buttons);
+const btn = (text, onclick, cls = '') => h('button', { textContent: text, onclick, className: cls });
+function logout() { me = null; sessionStorage.removeItem('enzoa'); login(); }
+function login() {
+  const u = h('input', { placeholder: 'Usuário', autocomplete: 'username' }), p = h('input', { placeholder: 'Senha', type: 'password' });
+  const go = async path => {
+    const user = u.value.trim().toLowerCase();
+    if (!/^[a-z0-9]{3,16}$/.test(user) || !p.value) return say('Usuário: 3 a 16 letras ou números.');
+    if (path === '/criar' && p.value.length < 6) return say('Use uma senha com 6 ou mais caracteres.');
+    me = { user, key: await sha(user + ':' + p.value) };
+    const r = await api(path);
+    if (!r.ok) { me = null; return say(r.msg); }
+    sessionStorage.setItem('enzoa', JSON.stringify(me)); home();
+  };
+  p.onkeydown = e => { if (e.key === 'Enter') go('/entrar'); };
+  app.replaceChildren(h('section', {}, h('h2', { textContent: 'Entrar' }), u, p, btn('Entrar', () => go('/entrar')), ' ', btn('Criar conta', () => go('/criar'), 'sec')));
+}
+async function home() {
+  const s = await api('/sync', { site: true });
+  if (!s.ok) { say(s.msg); return logout(); }
+  if (!s.eu) return say('Atualize o código do Worker.');
+  const name = h('input', { value: s.eu.exib, maxLength: 16 });
+  const file = h('input', { type: 'file', accept: 'image/*' });
+  file.onchange = async () => {
+    try {
+      const img = await createImageBitmap(file.files[0]), c = h('canvas', { width: 128, height: 128 }), m = Math.min(img.width, img.height);
+      c.getContext('2d').drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, 128, 128);
+      act('/perfil', { foto: c.toDataURL('image/jpeg', 0.8) });
+    } catch { say('Não consegui ler essa imagem.'); }
+  };
+  const grid = h('div', { className: 'grid' });
+  for (let i = 0; i < 64; i++) { const a = avatar('', { avatar: i }); a.onclick = () => act('/perfil', { avatar: i, foto: '' }); grid.append(a); }
+  const q = h('input', { placeholder: 'Procurar pelo usuário' }), found = h('div');
+  const search = async () => {
+    const r = await api('/buscar', { q: q.value });
+    if (!r.ok) return say(r.msg);
+    found.replaceChildren(...r.lista.map(x => person(x.nome, x, x.amigo ? h('small', { textContent: 'Adicionado' }) : btn('Adicionar', () => act('/amigo', { alvo: x.nome })))));
+    if (!r.lista.length) found.textContent = 'Ninguém encontrado.';
+  };
+  q.onkeydown = e => { if (e.key === 'Enter') search(); };
+  const pass = h('input', { type: 'password', placeholder: 'Nova senha (6 ou mais)' });
+  const changePass = async () => {
+    if (pass.value.length < 6) return say('Use 6 ou mais caracteres.');
+    const nova = await sha(me.user + ':' + pass.value), r = await api('/senha', { nova });
+    say(r.msg); if (r.ok) { me.key = nova; sessionStorage.setItem('enzoa', JSON.stringify(me)); pass.value = ''; }
+  };
+  const remove = x => btn('Remover', () => confirm('Remover @' + x + '?') && act('/remover', { alvo: x }), 'red');
+  app.replaceChildren(
+    h('section', {}, h('div', { className: 'row' }, avatar(me.user, s.eu, true), h('div', {}, h('h2', { textContent: s.eu.exib }), h('small', { textContent: '@' + me.user }))),
+      h('small', { textContent: 'Nome de exibição' }), name, btn('Salvar nome', () => act('/perfil', { nome: name.value }))),
+    h('section', {}, h('h3', { textContent: 'Foto do seu computador ou celular' }), file, btn('Voltar a usar avatar', () => act('/perfil', { foto: '' }), 'sec'), h('h3', { textContent: 'Avatares' }), grid),
+    h('section', {}, h('h3', { textContent: 'Pedidos de amizade' }), ...s.pedidos.map(x => person(x, s.perfis[x] || {}, btn('Aceitar', () => act('/amigo', { alvo: x })), btn('Recusar', () => act('/remover', { alvo: x }), 'sec'))), s.pedidos.length ? null : h('small', { textContent: 'Nenhum pedido.' })),
+    h('section', {}, h('h3', { textContent: 'Amigos' }), ...s.amigos.map(f => person(f.nome, f, remove(f.nome))), s.amigos.length ? null : h('small', { textContent: 'Você ainda não tem amigos.' }), q, btn('Procurar', search), found),
+    h('section', {}, h('h3', { textContent: 'Segurança' }), pass, btn('Trocar senha', changePass), h('small', { textContent: 'Depois de trocar, entre de novo no console.' }),
+      btn('Sair', logout, 'sec'), ' ', btn('Excluir conta', async () => { if (prompt('Isso apaga tudo. Digite seu usuário para confirmar:') === me.user) { const r = await api('/excluir'); say(r.msg); if (r.ok) logout(); } }, 'red')));
+}
+me ? home() : login();
+</script></body></html>
